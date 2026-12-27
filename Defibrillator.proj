@@ -1,0 +1,45 @@
+<!--
+  dotnet build Defibrillator.proj                    builds dist\ and Defibrillator.zip
+  dotnet build Defibrillator.proj -p:Deploy=true     also copies it into the SPT install
+  dotnet build Defibrillator.proj -p:SPTPath=D:\SPT  uses another install
+  The bundle is only rebuilt when the model or its scripts change (Python 3 with UnityPy, numpy and Pillow).
+-->
+<Project DefaultTargets="Build">
+
+  <Import Project="Directory.Build.props" />
+
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Bundle>bundles\defibrillator\defibrillator_container.bundle</Bundle>
+    <ChildProperties>Configuration=$(Configuration);SPTPath=$(SPTPath)</ChildProperties>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ModProject Include="Server\Defibrillator.Server.csproj;Fika\Defibrillator.Fika.csproj" />
+    <BundleInput Include="tools\paddles.py;tools\build_bundle.py;assets\model\*" />
+  </ItemGroup>
+
+  <Target Name="Restore">
+    <MSBuild Projects="@(ModProject)" Targets="Restore" Properties="$(ChildProperties)" />
+  </Target>
+
+  <Target Name="BuildBundle" Inputs="@(BundleInput)" Outputs="$(Bundle)">
+    <Exec Command="python -P tools\build_bundle.py &quot;$(SPTPath)&quot; assets\model $(Bundle)" />
+    <Exec Command="python -P tools\verify_bundle.py $(Bundle)" />
+  </Target>
+
+  <Target Name="Build" DependsOnTargets="BuildBundle">
+    <RemoveDir Directories="dist" />
+    <MSBuild Projects="@(ModProject)" Targets="Build" Properties="$(ChildProperties)" />
+    <ZipDirectory SourceDirectory="dist" DestinationFile="Defibrillator.zip" Overwrite="true" />
+    <CallTarget Targets="DeployToGame" Condition="'$(Deploy)' == 'true'" />
+  </Target>
+
+  <Target Name="DeployToGame">
+    <ItemGroup>
+      <Staged Include="dist\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Staged)" DestinationFiles="@(Staged->'$(SPTPath)\%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
+
+</Project>

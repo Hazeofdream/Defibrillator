@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>Defibrillator.Fika</AssemblyName>
+    <RootNamespace>Defibrillator.Fika</RootNamespace>
+  </PropertyGroup>
+
+  <Import Project="..\Client.props" />
+
+  <ItemGroup>
+    <ProjectReference Include="..\Client\Defibrillator.Client.csproj" Private="false" />
+    <Reference Include="$(FikaCore)" Private="false" />
+  </ItemGroup>
+
+</Project>

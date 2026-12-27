@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyName>Defibrillator.Server</AssemblyName>
+    <RootNamespace>Defibrillator.Server</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SPTushonka.Common" Version="5.0.0" />
+    <PackageReference Include="SPTushonka.DI" Version="5.0.0" />
+    <PackageReference Include="SPTushonka.Server.Core" Version="5.0.0" />
+  </ItemGroup>
+
+  <Target Name="StageMod" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath);bundles.json" DestinationFolder="$(ModDir)" />
+    <Copy SourceFiles="$(RepoDir)bundles\defibrillator\defibrillator_container.bundle" DestinationFolder="$(ModDir)bundles\defibrillator" />
+  </Target>
+
+</Project>
