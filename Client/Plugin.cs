@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace Defibrillator.Client
 {
-    [BepInPlugin("com.hazeofdream.defibrillator", "Defibrillator", "1.0.0")]
+    [BepInPlugin("com.hazeofdream.defibrillator", "Defibrillator", "1.0.1")]
     [BepInDependency(FikaHeadless, BepInDependency.DependencyFlags.SoftDependency)]
     public sealed class Plugin : BasePlugin
     {
