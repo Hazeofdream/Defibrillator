@@ -7,7 +7,10 @@ public record DefibConfig
     public double ChargeSeconds { get; init; } = 3;
 
     /// <summary>How far away a downed teammate can be, in metres.</summary>
-    public double ReviveRange { get; init; } = 2.5;
+    public double ReviveRange { get; init; } = 3;
+
+    /// <summary>How far away someone can be killed, in metres. The default is about the reach of a knife.</summary>
+    public double KillRange { get; init; } = 4;
 
     /// <summary>Trader that sells it (Therapist). Empty to not sell it.</summary>
     public string TraderId { get; init; } = "54cb57776803fa99248b456e";

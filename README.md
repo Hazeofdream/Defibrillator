@@ -23,7 +23,8 @@ after changing it.
 | Setting | Default | |
 |---|---|---|
 | `ChargeSeconds` | 3 | How long charging takes (0.1 to 60) |
-| `ReviveRange` | 2.5 | Reach in metres, for reviving and killing (0.5 to 10) |
+| `ReviveRange` | 2.5 | Reach in metres for reviving (0.5 to 10) |
+| `KillRange` | 1 | Reach in metres for killing, about that of a knife (0.5 to 10) |
 | `TraderId` | Therapist | Who sells it; empty for nobody |
 | `TraderLoyaltyLevel` | 2 | |
 | `PriceRoubles` | 95000 | |

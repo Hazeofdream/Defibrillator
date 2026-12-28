@@ -77,6 +77,7 @@ public class DefibMod(
                 {
                     ChargeSeconds = Math.Clamp(config.ChargeSeconds, 0.1, 60),
                     ReviveRange = Math.Clamp(config.ReviveRange, 0.5, 10),
+                    KillRange = Math.Clamp(config.KillRange, 0.5, 10),
                 };
             }
 

@@ -153,9 +153,11 @@ namespace Defibrillator.Client
 
             // Someone who can be saved comes before anyone standing next to them.
             Transform camera = player.CameraPosition;
-            float range = DefibSettings.Current.ReviveRange;
-            Player downed = Network?.FindDowned(camera.position, camera.forward, range);
-            Player living = downed == null ? LethalZap.FindTarget(player, camera.position, camera.forward, range) : null;
+            DefibSettings settings = DefibSettings.Current;
+            Player downed = Network?.FindDowned(camera.position, camera.forward, settings.ReviveRange);
+            Player living = downed == null
+                ? LethalZap.FindTarget(player, camera.position, camera.forward, settings.KillRange)
+                : null;
             defib.Zap();
             Network?.Send(DefibAction.Zap, 0f);
 
