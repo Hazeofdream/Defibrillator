@@ -27,9 +27,11 @@ DONOR_MESH = 2862098059284656005
 DONOR_MATERIAL = -6071355603909298981
 DONOR_TEXTURES = {"_MainTex": 7963219322675015643, "_SpecMap": -3816889335413803828, "_BumpMap": 1437538148212469148}
 
-# In the prefab, LOD0 becomes the right paddle and the unused back lens the left one.
+# In the prefab, LOD0 becomes the right paddle and the unused back lens the left one. The hidden parts get an empty
+# mesh, as the game turns every renderer back on when a dropped item is picked up.
 RIGHT, LEFT = "item_ranger_1500_LOD0", "back_linza"
 HIDDEN = {"linza", "item_ranger_1500_LOD1"}
+EMPTY = "defib_empty"
 
 # Resting pose on the item bone (dropped on the ground): contact plates together, buttons the same way.
 REST = {
@@ -177,6 +179,9 @@ def main():
     template = donor_tree(DONOR_MESH)
     mesh_of = {RIGHT: add(43, "mesh_right", make_mesh(template, "defib_paddle_right", meshes["right"])),
                LEFT: add(43, "mesh_left", make_mesh(template, "defib_paddle_left", meshes["left"]))}
+    point = dict(pos=np.zeros((3, 3)), nrm=np.tile([0.0, 0, 1], (3, 1)), tan=np.tile([1.0, 0, 0, 1], (3, 1)),
+                 uv=np.zeros((3, 2)), tris=np.array([[0, 1, 2]]))
+    empty_mesh = add(43, "mesh_empty", make_mesh(template, EMPTY, point))
     texture_of = {slot: add(28, slot, make_texture(donor_tree(DONOR_TEXTURES[slot]), "defibrillator" + slot, rgba))
                   for slot, rgba in load_textures(model).items()}
 
@@ -229,8 +234,8 @@ def main():
                     parents.setdefault(father, {})[name] = obj.path_id
                 else:
                     t["m_Enabled"] = False
-            elif kind == "MeshFilter" and name in mesh_of:
-                t["m_Mesh"] = ref(mesh_of[name])
+            elif kind == "MeshFilter":
+                t["m_Mesh"] = ref(mesh_of.get(name, empty_mesh))
             elif kind == "Transform":
                 father = t["m_Father"]["m_PathID"]
                 if name in REST:
@@ -277,7 +282,7 @@ def main():
     for path_id in [p for p in sf.objects if p not in keep]:
         del sf.objects[path_id]
 
-    added = [ref(p) for p in (*mesh_of.values(), *texture_of.values(), material_id)]
+    added = [ref(p) for p in (*mesh_of.values(), empty_mesh, *texture_of.values(), material_id)]
     preload, container = [], []
     for path, info in tree["m_Container"]:
         start = info["preloadIndex"]

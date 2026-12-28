@@ -7,10 +7,11 @@ namespace Defibrillator.Client
     {
         Charge,
         Cancel,
-        Zap
+        Zap,
+        Kill
     }
 
-    /// <summary>Implemented by the Fika add-on; without it there is nobody to revive.</summary>
+    /// <summary>Implemented by the Fika add-on; without it there is nobody to revive and every bot is your own.</summary>
     public interface IDefibNetwork
     {
         void Send(DefibAction action, float chargeSeconds);
@@ -18,5 +19,7 @@ namespace Defibrillator.Client
         Player FindDowned(Vector3 origin, Vector3 direction, float range);
 
         void Revive(Player target);
+
+        void Kill(Player target);
     }
 }

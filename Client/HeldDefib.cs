@@ -16,6 +16,10 @@ namespace Defibrillator.Client
     {
         private const float ZapTime = 0.55f;
         private const float ThrustTime = 0.22f;
+        private const float DeploySpeed = 9f;
+
+        // The game removes the paddles this long after the put-away starts.
+        private const float PutAwayTime = 0.29f;
 
         public readonly Player Player;
         public readonly Player.UsableItemController Controller;
@@ -26,9 +30,14 @@ namespace Defibrillator.Client
 
         private float _phaseTime;
         private float _chargeSeconds;
-        private float _nextRub;
         private float _rub;
+        private float _rubTime;
+        private BetterSource _loop;
+        private BetterSource _chargedStart;
+        private double _chargedStartEnd;
         private PaddlePose _pose = PaddlePose.Lowered;
+        private PaddlePose _putAwayFrom;
+        private float _putAwayTime;
 
         public HeldDefib(Player player, Player.UsableItemController controller)
         {
@@ -60,19 +69,18 @@ namespace Defibrillator.Client
         public void StartCharge(float seconds)
         {
             _chargeSeconds = seconds;
-            _nextRub = 0f;
             SetPhase(DefibPhase.Charging);
+            DefibSounds.Play(DefibSound.Rub, this);
+            _loop = DefibSounds.Play(DefibSound.RubLoop, this);
         }
 
         public void Cancel()
         {
-            DefibSounds.StopRub(this);
             SetPhase(DefibPhase.Ready);
         }
 
         public void Zap()
         {
-            DefibSounds.StopRub(this);
             DefibSounds.Play(DefibSound.Fire, this);
             Flash();
             SetPhase(DefibPhase.Zapping);
@@ -80,7 +88,7 @@ namespace Defibrillator.Client
 
         public void Release()
         {
-            DefibSounds.StopRub(this);
+            SetPhase(DefibPhase.Ready);
             Left?.Reset();
             Right?.Reset();
             PaddleHands.Release(this);
@@ -92,29 +100,58 @@ namespace Defibrillator.Client
             switch (Phase)
             {
                 case DefibPhase.Charging when _phaseTime >= _chargeSeconds:
-                    DefibSounds.StopRub(this);
-                    DefibSounds.Play(DefibSound.Charged, this);
                     SetPhase(DefibPhase.Charged);
+                    // The hum already runs under the beeps, so there is no switch to hear when they end.
+                    _loop = DefibSounds.Play(DefibSound.ChargedLoop, this);
+                    _chargedStart = DefibSounds.Play(DefibSound.Charged, this);
+                    _chargedStartEnd = AudioSettings.dspTime + DefibSounds.ChargedStartLength;
                     break;
-                case DefibPhase.Charging when _phaseTime >= _nextRub:
-                    DefibSounds.Play(DefibSound.Rub, this);
-                    _nextRub += DefibSounds.RubLength;
+                case DefibPhase.Charging:
+                    _rubTime = _phaseTime;
                     break;
                 case DefibPhase.Zapping when _phaseTime >= ZapTime:
                     SetPhase(DefibPhase.Ready);
                     break;
             }
 
+            if (IsChargedStartPlaying)
+            {
+                _chargedStart.Position = Position;
+            }
+
+            if (_loop != null)
+            {
+                _loop.Position = Position;
+            }
+
+            _rub = Mathf.MoveTowards(_rub, Phase == DefibPhase.Charging ? 1f : 0f, 6f * dt);
+            if (IsPutAway)
+            {
+                PutAway(dt);
+                return;
+            }
+
             var (target, speed) = Phase switch
             {
-                _ when IsPutAway => (PaddlePose.Lowered, 12f),
                 DefibPhase.Charging => (PaddlePose.Rub, 14f),
                 DefibPhase.Charged => (PaddlePose.Charged, 10f),
                 DefibPhase.Zapping when _phaseTime < ThrustTime => (PaddlePose.Zap, 35f),
-                _ => (PaddlePose.Ready, 9f),
+                _ => (PaddlePose.Ready, DeploySpeed),
             };
             _pose = PaddlePose.Lerp(_pose, target, 1f - Mathf.Exp(-speed * dt));
-            _rub = Mathf.MoveTowards(_rub, Phase == DefibPhase.Charging ? 1f : 0f, 6f * dt);
+        }
+
+        /// <summary>The deploy in reverse. Dropping away at full speed left a ghost of the hands behind with FSR.</summary>
+        private void PutAway(float dt)
+        {
+            if (_putAwayTime == 0f)
+            {
+                _putAwayFrom = _pose;
+            }
+
+            _putAwayTime = Mathf.Min(_putAwayTime + dt, PutAwayTime);
+            float done = (Mathf.Exp(DeploySpeed * _putAwayTime) - 1f) / (Mathf.Exp(DeploySpeed * PutAwayTime) - 1f);
+            _pose = PaddlePose.Lerp(_putAwayFrom, PaddlePose.Lowered, done);
         }
 
         /// <summary>Where a paddle is held, relative to the view (or the chest, in third person).</summary>
@@ -123,9 +160,9 @@ namespace Defibrillator.Client
             PaddlePose pose = _pose;
             if (_rub > 0f)
             {
-                // Two strokes per rub sound, the paddles sliding against each other.
-                float angle = _phaseTime / DefibSounds.RubLength * 4f * Mathf.PI;
-                float slide = Mathf.Sin(angle) * 0.03f * _rub * (paddle.IsLeft ? -1f : 1f);
+                // The paddles slide against each other in time with the three strokes of the sound.
+                float angle = _rubTime / DefibSounds.RubLoopLength * 3f * Mathf.PI;
+                float slide = Mathf.Cos(angle) * 0.03f * _rub * (paddle.IsLeft ? -1f : 1f);
                 pose.Position += pose.Fingers * slide;
             }
 
@@ -142,6 +179,26 @@ namespace Defibrillator.Client
         {
             Phase = phase;
             _phaseTime = 0f;
+            StopSounds();
+        }
+
+        // Sources are pooled: once a sound has ended, or the game took a loop back, they may be playing something else.
+        private bool IsChargedStartPlaying => _chargedStart != null && AudioSettings.dspTime < _chargedStartEnd - 0.1;
+
+        private void StopSounds()
+        {
+            if (IsChargedStartPlaying)
+            {
+                DefibSounds.Stop(_chargedStart);
+            }
+
+            if (_loop != null && _loop.Loop)
+            {
+                DefibSounds.Stop(_loop);
+            }
+
+            _chargedStart = null;
+            _loop = null;
         }
 
         private void Flash()
@@ -161,6 +218,9 @@ namespace Defibrillator.Client
     {
         public readonly Transform Transform;
         public readonly bool IsLeft;
+
+        /// <summary>Where the pose put it, before it was moved into the hand.</summary>
+        public Vector3 PosedLocalPosition;
 
         private readonly Vector3 _restPosition;
         private readonly Quaternion _restRotation;

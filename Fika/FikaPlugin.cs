@@ -5,6 +5,8 @@ using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using Defibrillator.Client;
 using EFT;
+using EFT.Ballistics;
+using Fika.Core.Main.ClientClasses;
 using Fika.Core.Main.Components;
 using Fika.Core.Main.Players;
 using Fika.Core.Main.Utils;
@@ -48,7 +50,9 @@ namespace Defibrillator.Fika
             }
         }
 
-        public void Send(DefibAction action, float chargeSeconds)
+        public void Send(DefibAction action, float chargeSeconds) => Send(action, chargeSeconds, 0);
+
+        private static void Send(DefibAction action, float chargeSeconds, int targetId)
         {
             var manager = FikaGlobals.NetworkManager;
             if (manager == null)
@@ -56,14 +60,29 @@ namespace Defibrillator.Fika
                 return;
             }
 
-            var packet = new DefibPacket { NetId = manager.NetId, Action = action, ChargeSeconds = chargeSeconds };
+            var packet = new DefibPacket
+            {
+                NetId = manager.NetId, Action = action, ChargeSeconds = chargeSeconds, TargetId = targetId
+            };
             manager.SendData(ref packet, DeliveryMethod.ReliableOrdered, true);
         }
 
         private static void OnPacket(DefibPacket packet)
         {
-            if (!FikaBackendUtils.IsHeadless && CoopHandler.TryGetCoopHandler(out var coop) &&
-                coop.Players.TryGetValue(packet.NetId, out var player))
+            if (!CoopHandler.TryGetCoopHandler(out var coop) || !coop.Players.TryGetValue(packet.NetId, out var player))
+            {
+                return;
+            }
+
+            if (packet.Action == DefibAction.Kill)
+            {
+                // Everyone gets this; it is up to whoever controls the victim. That includes a headless host, for bots.
+                if (coop.Players.TryGetValue(packet.TargetId, out var target) && target is not ObservedPlayer)
+                {
+                    KillOwn(target, player);
+                }
+            }
+            else if (!FikaBackendUtils.IsHeadless)
             {
                 DefibManager.OnRemoteAction(player, packet.Action, packet.ChargeSeconds);
             }
@@ -86,18 +105,12 @@ namespace Defibrillator.Fika
                 }
 
                 // The ragdoll moves away from the player object, so aim at the chest bone.
-                Vector3 body = observed.PlayerBones.Ribcage.position;
-                Vector3 toBody = body - origin;
-                float along = Mathf.Clamp(Vector3.Dot(toBody, direction), 0f, range);
-                float miss = (toBody - direction * along).magnitude;
-                if (toBody.magnitude > range || miss > bestMiss ||
-                    Physics.Linecast(origin, body + Vector3.up * 0.15f, LayersMaskController.HighPolyWithTerrainMask))
+                float miss = LethalZap.GetMiss(origin, direction, observed.PlayerBones.Ribcage.position, range);
+                if (miss < bestMiss)
                 {
-                    continue;
+                    best = observed;
+                    bestMiss = miss;
                 }
-
-                best = observed;
-                bestMiss = miss;
             }
 
             return best;
@@ -116,6 +129,44 @@ namespace Defibrillator.Fika
             catch (Exception ex)
             {
                 _log.LogError($"Revive failed: {ex}");
+            }
+        }
+
+        public void Kill(Player target)
+        {
+            if (target.TryCast<ObservedPlayer>() is { } observed)
+            {
+                Send(DefibAction.Kill, 0f, observed.NetId);
+            }
+            else
+            {
+                KillOwn(target, GamePlayerOwner.MyPlayer);
+            }
+        }
+
+        private static void KillOwn(Player victim, Player attacker)
+        {
+            try
+            {
+                if (victim.ActiveHealthController?.TryCast<ClientHealthController>() is not { } health)
+                {
+                    LethalZap.Kill(victim, attacker);
+                }
+                else if (health.IsAlive && health.DamageCoeff > 0f)
+                {
+                    // Lethal damage would only down a person. Bleeding out is Fika's way past that.
+                    DamageInfo damage = LethalZap.CreateDamage(victim, attacker, 0f);
+                    victim.ApplyDamageInfo(damage, EBodyPart.Chest, damage.BodyPartColliderType, 0f);
+                    victim.LastDamageInfo = damage;
+                    victim.LastAggressor = attacker;
+                    victim.LastBodyPart = EBodyPart.Chest;
+                    victim.LastDamagedBodyPart = EBodyPart.Chest;
+                    health.BleedOut();
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.LogError($"Kill failed: {ex}");
             }
         }
     }

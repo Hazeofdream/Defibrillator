@@ -6,7 +6,7 @@ using SPTushonka.Reflection.Patching;
 
 namespace Defibrillator.Client.Patches
 {
-    /// <summary>The rangefinder ignores fire and looks through its lens on alt-fire; the defibrillator uses both.</summary>
+    /// <summary>The rangefinder ignores fire and looks through its lens on alt-fire; the defibrillator does the opposite.</summary>
     internal sealed class FireInputPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
@@ -27,9 +27,11 @@ namespace Defibrillator.Client.Patches
                 case ECommand.ToggleShooting:
                     DefibManager.OnFire();
                     break;
-                case ECommand.ToggleAlternativeShooting:
-                    DefibManager.OnAltFire();
+                case ECommand.EndShooting:
+                    DefibManager.OnFireReleased();
                     break;
+                case ECommand.ToggleAlternativeShooting:
+                case ECommand.PressAlternativeShooting:
                 case ECommand.EndAlternativeShooting:
                     break;
                 default:

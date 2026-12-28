@@ -68,7 +68,12 @@ namespace Defibrillator.Client
         {
             if (_posedFrame == Time.frameCount && _finishedFrame == Time.frameCount)
             {
-                Guard(() => Grip(SquashedSolves));
+                Guard(() =>
+                {
+                    _defib.Left.Transform.localPosition = _defib.Left.PosedLocalPosition;
+                    _defib.Right.Transform.localPosition = _defib.Right.PosedLocalPosition;
+                    Grip(SquashedSolves);
+                });
             }
         }
 
@@ -141,6 +146,7 @@ namespace Defibrillator.Client
         {
             Vector3 thumb = Vector3.Cross(pose.Palm, pose.Fingers) * (paddle.IsLeft ? -1f : 1f);
             paddle.Transform.SetPositionAndRotation(origin + view * pose.Position, view * Quaternion.LookRotation(pose.Palm, thumb));
+            paddle.PosedLocalPosition = paddle.Transform.localPosition;
         }
 
         private static void Grip(int solves)
@@ -159,7 +165,8 @@ namespace Defibrillator.Client
         private static void Hold(LimbIK limb, Paddle paddle, int solves, bool keepOff)
         {
             IKSolverLimb solver = limb.solver;
-            Hand hand = GetHand(solver.bone3.transform, paddle.IsLeft);
+            Transform wrist = solver.bone3.transform;
+            Hand hand = GetHand(wrist, paddle.IsLeft);
             if (hand == null)
             {
                 return;
@@ -180,8 +187,8 @@ namespace Defibrillator.Client
                 SolverWeights[index] = weights;
             }
 
-            solver.IKPosition = paddle.Transform.position + thumb * (AlongGrip + tweak.x) - palm * (OutOfPalm - tweak.y) -
-                                fingers * (BehindFingers - tweak.z);
+            Vector3 grip = palm * (OutOfPalm - tweak.y) + fingers * (BehindFingers - tweak.z) - thumb * (AlongGrip + tweak.x);
+            solver.IKPosition = paddle.Transform.position - grip;
             solver.IKRotation = Quaternion.LookRotation(fingers, palm) * Quaternion.Inverse(hand.Basis);
             SetWeights(solver, new Vector3(1f, 1f, 0f));
             for (int i = 0; i < solves; i++)
@@ -191,6 +198,9 @@ namespace Defibrillator.Client
 
             SetWeights(solver, keepOff ? Vector3.zero : weights);
             hand.Close(fingers, palm, thumb);
+
+            // Through the wrist bone, as a squashed hand reaches less far than the grip offset.
+            paddle.Transform.position = wrist.TransformPoint(Quaternion.Inverse(wrist.rotation) * grip);
         }
 
         private static void SetWeights(IKSolverLimb solver, Vector3 weights)
@@ -266,12 +276,12 @@ namespace Defibrillator.Client
                 Vector3 fingers = Vector3.zero;
                 for (int digit = 1; digit < 5; digit++)
                 {
-                    fingers += (hand._digits[digit][0].position - palm.position).normalized;
+                    fingers += hand._digits[digit][0].localPosition.normalized;
                 }
 
-                Vector3 across = hand._digits[1][0].position - hand._digits[4][0].position;
+                Vector3 across = hand._digits[1][0].localPosition - hand._digits[4][0].localPosition;
                 Vector3 normal = Vector3.Cross(fingers, across) * (left ? -1f : 1f);
-                hand.Basis = Quaternion.Inverse(palm.rotation) * Quaternion.LookRotation(fingers, normal);
+                hand.Basis = Quaternion.LookRotation(fingers, normal);
                 return hand;
             }
 
@@ -301,6 +311,9 @@ namespace Defibrillator.Client
                 return null;
             }
 
+            /// <summary>Which way a bone points without the FOV squash, which rotations do not include.</summary>
+            private static Vector3 Direction(Transform bone, Transform next) => bone.rotation * bone.InverseTransformPoint(next.position);
+
             public void Close(Vector3 fingers, Vector3 palm, Vector3 thumb)
             {
                 for (int digit = 1; digit < 5; digit++)
@@ -316,7 +329,7 @@ namespace Defibrillator.Client
 
                         // The last joint has no next bone; it carries on the way the bone before it pointed.
                         Transform next = joint < 2 ? _digits[digit][joint + 1] : null;
-                        Vector3 current = next != null ? next.position - bone.position : last;
+                        Vector3 current = next != null ? Direction(bone, next) : last;
                         float angle = FingerCurl[joint] * Mathf.Deg2Rad;
                         Vector3 wanted = fingers * Mathf.Cos(angle) + palm * Mathf.Sin(angle);
                         bone.rotation = Quaternion.FromToRotation(current, wanted) * bone.rotation;
@@ -328,7 +341,7 @@ namespace Defibrillator.Client
                 Transform root = _digits[0][0], tip = _digits[0][2] ?? _digits[0][1];
                 if (tip != null)
                 {
-                    Quaternion swing = Quaternion.FromToRotation(tip.position - root.position, thumb + fingers * 0.35f);
+                    Quaternion swing = Quaternion.FromToRotation(Direction(root, tip), thumb + fingers * 0.35f);
                     root.rotation = Quaternion.RotateTowards(Quaternion.identity, swing, ThumbSwing) * root.rotation;
                 }
             }

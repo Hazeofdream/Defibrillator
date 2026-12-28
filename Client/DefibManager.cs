@@ -25,6 +25,12 @@ namespace Defibrillator.Client
             Player player = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance.MainPlayer : null;
             Local = Get(player);
 
+            // A menu that opens while fire is held swallows the release.
+            if (Local?.Phase is DefibPhase.Charging or DefibPhase.Charged && IsInterrupted)
+            {
+                Discharge();
+            }
+
             foreach (var (id, defib) in Held.ToArray())
             {
                 if (defib.Player == null)
@@ -95,39 +101,43 @@ namespace Defibrillator.Client
             }
         }
 
+        private static bool IsInterrupted => !Local.CanUse || Cursor.visible || !Application.isFocused;
+
         internal static void OnFire()
         {
             HeldDefib defib = Local;
-            if (!defib.CanUse)
+            if (!defib.CanUse || defib.Phase != DefibPhase.Ready)
             {
                 return;
             }
 
-            if (defib.Phase == DefibPhase.Ready)
+            if (FindBattery(defib.Player) == null)
             {
-                if (FindBattery(defib.Player) == null)
-                {
-                    NotificationManager.DisplayWarningNotification("The defibrillator needs a rechargeable battery");
-                    return;
-                }
-
-                float seconds = DefibSettings.Current.ChargeSeconds;
-                defib.StartCharge(seconds);
-                Network?.Send(DefibAction.Charge, seconds);
+                NotificationManager.DisplayWarningNotification("The defibrillator needs a rechargeable battery");
+                return;
             }
-            else if (defib.Phase == DefibPhase.Charged)
+
+            float seconds = DefibSettings.Current.ChargeSeconds;
+            defib.StartCharge(seconds);
+            Network?.Send(DefibAction.Charge, seconds);
+        }
+
+        internal static void OnFireReleased()
+        {
+            if (Local.Phase == DefibPhase.Charged && !IsInterrupted)
             {
-                Zap(defib);
+                Zap(Local);
+            }
+            else if (Local.Phase is DefibPhase.Charging or DefibPhase.Charged)
+            {
+                Discharge();
             }
         }
 
-        internal static void OnAltFire()
+        private static void Discharge()
         {
-            if (Local.Phase is DefibPhase.Charging or DefibPhase.Charged)
-            {
-                Local.Cancel();
-                Network?.Send(DefibAction.Cancel, 0f);
-            }
+            Local.Cancel();
+            Network?.Send(DefibAction.Cancel, 0f);
         }
 
         private static void Zap(HeldDefib defib)
@@ -137,16 +147,19 @@ namespace Defibrillator.Client
             if (battery == null)
             {
                 NotificationManager.DisplayWarningNotification("The defibrillator needs a rechargeable battery");
-                OnAltFire();
+                Discharge();
                 return;
             }
 
+            // Someone who can be saved comes before anyone standing next to them.
             Transform camera = player.CameraPosition;
-            Player target = Network?.FindDowned(camera.position, camera.forward, DefibSettings.Current.ReviveRange);
+            float range = DefibSettings.Current.ReviveRange;
+            Player downed = Network?.FindDowned(camera.position, camera.forward, range);
+            Player living = downed == null ? LethalZap.FindTarget(player, camera.position, camera.forward, range) : null;
             defib.Zap();
             Network?.Send(DefibAction.Zap, 0f);
 
-            // The revive waits for the battery, so a refused removal never gives a free one.
+            // The effect waits for the battery, so a refused removal never gives a free one.
             var controller = player.InventoryController;
             var removal = ItemManipulator.Remove(battery, controller, true);
             if (removal.Failed)
@@ -161,9 +174,17 @@ namespace Defibrillator.Client
                 {
                     Plugin.Log.LogError($"Could not use up the battery: {result.Error}");
                 }
-                else if (target != null)
+                else if (downed != null)
                 {
-                    Network?.Revive(target);
+                    Network.Revive(downed);
+                }
+                else if (living != null && Network != null)
+                {
+                    Network.Kill(living);
+                }
+                else if (living != null)
+                {
+                    LethalZap.Kill(living, player);
                 }
             }));
         }

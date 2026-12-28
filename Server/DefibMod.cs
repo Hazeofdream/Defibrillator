@@ -111,10 +111,10 @@ public class DefibMod(
             {
                 ["en"] = new()
                 {
-                    Name = "Portable defibrillator",
-                    ShortName = "Defib",
+                    Name = "Defibrillator",
+                    ShortName = "Defibrillator",
                     Description = "A pair of defibrillator paddles that get a downed teammate back on their feet. " +
-                                  "Fire to charge the paddles, then fire again to zap. Alt-fire discharges them safely. " +
+                                  "Hold fire to charge the paddles and let go to zap. Anyone still on their feet will not be for long. " +
                                   "Every zap uses up a rechargeable battery from your gear."
                 }
             },

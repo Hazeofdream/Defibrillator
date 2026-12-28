@@ -8,7 +8,7 @@ import sys
 import UnityPy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from build_bundle import HIDDEN, LEFT, NAME, RIGHT, references, serialized  # noqa: E402
+from build_bundle import EMPTY, HIDDEN, LEFT, NAME, RIGHT, references, serialized  # noqa: E402
 
 bundle = UnityPy.load(sys.argv[1]).file
 sf = serialized(bundle)
@@ -28,11 +28,14 @@ for p, go in trees.items():
     if kind[p] != "GameObject" or go["m_Name"] not in {RIGHT, LEFT, *HIDDEN}:
         continue
     parts = {kind[c["component"]["m_PathID"]]: trees[c["component"]["m_PathID"]] for c in go["m_Component"]}
-    renderer = parts.get("MeshRenderer")
-    if go["m_Name"] in HIDDEN:
-        assert renderer is None or not renderer["m_Enabled"], f"{go['m_Name']} is visible"
+    if go["m_Name"] in HIDDEN and "MeshRenderer" not in parts:
         continue
-    mesh = trees[parts["MeshFilter"]["m_Mesh"]["m_PathID"]]
+    renderer, pointer = parts["MeshRenderer"], parts["MeshFilter"]["m_Mesh"]
+    assert pointer["m_FileID"] == 0, f"{go['m_Name']} still has the rangefinder's mesh"
+    mesh = trees[pointer["m_PathID"]]
+    if go["m_Name"] in HIDDEN:
+        assert mesh["m_Name"] == EMPTY and not renderer["m_Enabled"], f"{go['m_Name']} is visible"
+        continue
     material = trees[renderer["m_Materials"][0]["m_PathID"]]
     assert len(renderer["m_Materials"]) == 1 and material["m_Name"] == "defibrillator" and renderer["m_Enabled"]
     assert mesh["m_Name"] == ("defib_paddle_right" if go["m_Name"] == RIGHT else "defib_paddle_left")

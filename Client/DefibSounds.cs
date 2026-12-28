@@ -11,25 +11,30 @@ namespace Defibrillator.Client
     {
         Deploy,
         Rub,
+        RubLoop,
         Charged,
+        ChargedLoop,
         Fire
     }
 
     internal static class DefibSounds
     {
-        /// <summary>Length of rub.wav, in seconds.</summary>
-        public const float RubLength = 1.056f;
+        /// <summary>Length of rub_loop.wav, in seconds. It has three strokes.</summary>
+        public const float RubLoopLength = 0.6048f;
+
+        /// <summary>Length of charged_start.wav, in seconds.</summary>
+        public const double ChargedStartLength = 0.54;
 
         private static readonly Dictionary<DefibSound, AudioClip> Clips = new();
-        private static readonly Dictionary<HeldDefib, (BetterSource Source, float Until)> Rubs = new();
 
-        public static void Play(DefibSound sound, HeldDefib defib)
+        /// <summary>A loop plays until it is given to <see cref="Stop"/>.</summary>
+        public static BetterSource Play(DefibSound sound, HeldDefib defib)
         {
             try
             {
                 if (!Singleton<BetterAudio>.Instantiated)
                 {
-                    return;
+                    return null;
                 }
 
                 AudioClip clip = GetClip(sound);
@@ -37,34 +42,25 @@ namespace Defibrillator.Client
                 int range = sound == DefibSound.Fire ? 50 : 25;
                 PlayOptions options = PlayOptions.Default;
                 options.volume = volume;
+                options.isLooped = sound is DefibSound.RubLoop or DefibSound.ChargedLoop;
                 BetterSource source = Singleton<BetterAudio>.Instance.PlayAtPoint(defib.Position, clip,
                     BetterAudio.AudioSourceGroupType.Character, range, ref options);
-                if (source == null)
+                if (source != null)
                 {
-                    return;
+                    source.SetBaseVolume(volume);
+                    source.UpdateSourceVolume();
                 }
 
-                source.SetBaseVolume(volume);
-                source.UpdateSourceVolume();
-                if (sound == DefibSound.Rub)
-                {
-                    Rubs[defib] = (source, Time.time + clip.length);
-                }
+                return source;
             }
             catch (Exception ex)
             {
                 Plugin.Log.LogWarning($"Could not play {sound}: {ex.Message}");
+                return null;
             }
         }
 
-        public static void StopRub(HeldDefib defib)
-        {
-            // Sources are pooled: once the clip has ended, this one may be playing something else.
-            if (Rubs.Remove(defib, out var rub) && rub.Source != null && Time.time < rub.Until - 0.1f)
-            {
-                rub.Source.Release(0.08f);
-            }
-        }
+        public static void Stop(BetterSource source) => source.Release(0.08f);
 
         private static AudioClip GetClip(DefibSound sound)
         {
@@ -73,7 +69,13 @@ namespace Defibrillator.Client
                 return clip;
             }
 
-            string name = sound.ToString().ToLowerInvariant();
+            string name = sound switch
+            {
+                DefibSound.RubLoop => "rub_loop",
+                DefibSound.Charged => "charged_start",
+                DefibSound.ChargedLoop => "charged_loop",
+                _ => sound.ToString().ToLowerInvariant()
+            };
             using var reader = new BinaryReader(typeof(DefibSounds).Assembly.GetManifestResourceStream(name + ".wav"));
             reader.ReadBytes(12);
             int channels = 1, rate = 48000;

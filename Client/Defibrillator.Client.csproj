@@ -12,7 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\assets\sounds\*.wav" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\assets\sounds\*.wav" Exclude="..\assets\sounds\charged.wav" LogicalName="%(Filename)%(Extension)" />
     <EmbeddedResource Include="Resources\icon.png" LogicalName="icon.png" />
   </ItemGroup>
 
