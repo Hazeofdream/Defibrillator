@@ -23,7 +23,10 @@ namespace Defibrillator.Client
         public const float RubLoopLength = 0.6048f;
 
         /// <summary>Length of charged_start.wav, in seconds.</summary>
-        public const double ChargedStartLength = 0.54;
+        public const float ChargedStartLength = 0.54f;
+
+        /// <summary>How long charged_start.wav fades out at its end, while the hum fades in.</summary>
+        public const float ChargedFade = 0.08f;
 
         private static readonly Dictionary<DefibSound, AudioClip> Clips = new();
 
@@ -49,6 +52,10 @@ namespace Defibrillator.Client
                 {
                     source.SetBaseVolume(volume);
                     source.UpdateSourceVolume();
+                    if (sound == DefibSound.ChargedLoop)
+                    {
+                        source.VolumeFadeIn(ChargedFade);
+                    }
                 }
 
                 return source;

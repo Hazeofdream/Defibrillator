@@ -24,6 +24,10 @@ namespace Defibrillator.Client
         // One solver pass leaves the wrist a few centimetres off in an arm that the FOV step has squashed.
         private const int SquashedSolves = 4;
 
+        // How far a shoulder moves, in metres, when the arm is too short for the zap's reach.
+        private const float MinLean = 0.005f;
+        private const float MaxLean = 0.25f;
+
         private const float ThirdPersonDistance = 60f;
 
         private static readonly Dictionary<Transform, Hand> Hands = new();
@@ -106,6 +110,11 @@ namespace Defibrillator.Client
 
         internal static void Release(HeldDefib defib)
         {
+            foreach (Hand hand in Hands.Values)
+            {
+                hand?.ResetShoulder();
+            }
+
             Hands.Clear();
             if (_defib != defib)
             {
@@ -161,12 +170,14 @@ namespace Defibrillator.Client
             Hold(limbs[1], _defib.Right, solves, true);
         }
 
-        /// <param name="keepOff">Leaves the solver at zero weight, so the game's later IK batch does not move the arm.</param>
-        private static void Hold(LimbIK limb, Paddle paddle, int solves, bool keepOff)
+        /// <param name="firstPerson">
+        /// Lets the shoulder lean in, and leaves the solver at zero weight so the game's later IK batch does not move the arm.
+        /// </param>
+        private static void Hold(LimbIK limb, Paddle paddle, int solves, bool firstPerson)
         {
             IKSolverLimb solver = limb.solver;
             Transform wrist = solver.bone3.transform;
-            Hand hand = GetHand(wrist, paddle.IsLeft);
+            Hand hand = GetHand(wrist, solver.bone1.transform, paddle.IsLeft);
             if (hand == null)
             {
                 return;
@@ -181,7 +192,7 @@ namespace Defibrillator.Client
 
             var weights = new Vector3(solver.IKPositionWeight, solver.IKRotationWeight, solver.maintainRotationWeight);
             int index = paddle.IsLeft ? 0 : 1;
-            if (keepOff && Solvers[index] == null)
+            if (firstPerson && Solvers[index] == null)
             {
                 Solvers[index] = solver;
                 SolverWeights[index] = weights;
@@ -191,12 +202,19 @@ namespace Defibrillator.Client
             solver.IKPosition = paddle.Transform.position - grip;
             solver.IKRotation = Quaternion.LookRotation(fingers, palm) * Quaternion.Inverse(hand.Basis);
             SetWeights(solver, new Vector3(1f, 1f, 0f));
+            hand.ResetShoulder();
             for (int i = 0; i < solves; i++)
             {
                 solver.Update();
             }
 
-            SetWeights(solver, keepOff ? Vector3.zero : weights);
+            Vector3 missing = solver.IKPosition - wrist.position;
+            if (firstPerson && missing.magnitude > MinLean)
+            {
+                hand.Lean(Vector3.ClampMagnitude(missing, MaxLean));
+            }
+
+            SetWeights(solver, firstPerson ? Vector3.zero : weights);
             hand.Close(fingers, palm, thumb);
 
             // Through the wrist bone, as a squashed hand reaches less far than the grip offset.
@@ -236,7 +254,7 @@ namespace Defibrillator.Client
             }
         }
 
-        private static Hand GetHand(Transform palm, bool left)
+        private static Hand GetHand(Transform palm, Transform shoulder, bool left)
         {
             if (palm == null)
             {
@@ -245,7 +263,7 @@ namespace Defibrillator.Client
 
             if (!Hands.TryGetValue(palm, out Hand hand))
             {
-                Hands[palm] = hand = Hand.Create(palm, left);
+                Hands[palm] = hand = Hand.Create(palm, shoulder, left);
             }
 
             return hand;
@@ -258,10 +276,13 @@ namespace Defibrillator.Client
             public Quaternion Basis;
 
             private readonly Transform[][] _digits = new Transform[5][];
+            private Transform _shoulder;
+            private Vector3 _shoulderRest;
+            private bool _isLeaning;
 
-            public static Hand Create(Transform palm, bool left)
+            public static Hand Create(Transform palm, Transform shoulder, bool left)
             {
-                var hand = new Hand();
+                var hand = new Hand { _shoulder = shoulder };
                 for (int digit = 0; digit < 5; digit++)
                 {
                     hand._digits[digit] = Chain(palm, (char)('1' + digit));
@@ -283,6 +304,23 @@ namespace Defibrillator.Client
                 Vector3 normal = Vector3.Cross(fingers, across) * (left ? -1f : 1f);
                 hand.Basis = Quaternion.LookRotation(fingers, normal);
                 return hand;
+            }
+
+            public void Lean(Vector3 by)
+            {
+                _shoulderRest = _shoulder.localPosition;
+                _shoulder.position += by;
+                _isLeaning = true;
+            }
+
+            public void ResetShoulder()
+            {
+                if (_isLeaning && _shoulder != null)
+                {
+                    _shoulder.localPosition = _shoulderRest;
+                }
+
+                _isLeaning = false;
             }
 
             private static Transform[] Chain(Transform bone, char digit)

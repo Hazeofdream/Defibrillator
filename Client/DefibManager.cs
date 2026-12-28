@@ -20,6 +20,9 @@ namespace Defibrillator.Client
 
         private static readonly Dictionary<int, HeldDefib> Held = new();
 
+        // Your zap, once its battery is used up and until its paddles arrive.
+        private static HeldDefib _zapping;
+
         internal static void Update()
         {
             Player player = Singleton<GameWorld>.Instantiated ? Singleton<GameWorld>.Instance.MainPlayer : null;
@@ -41,6 +44,16 @@ namespace Defibrillator.Client
                 else if (Get(defib.Player) == defib)
                 {
                     defib.Update(Time.deltaTime);
+                }
+            }
+
+            if (_zapping != null && (_zapping.HasReached || _zapping != Local))
+            {
+                HeldDefib defib = _zapping;
+                _zapping = null;
+                if (defib.HasReached && defib.Player != null)
+                {
+                    Hit(defib.Player);
                 }
             }
         }
@@ -151,13 +164,6 @@ namespace Defibrillator.Client
                 return;
             }
 
-            // Someone who can be saved comes before anyone standing next to them.
-            Transform camera = player.CameraPosition;
-            DefibSettings settings = DefibSettings.Current;
-            Player downed = Network?.FindDowned(camera.position, camera.forward, settings.ReviveRange);
-            Player living = downed == null
-                ? LethalZap.FindTarget(player, camera.position, camera.forward, settings.KillRange)
-                : null;
             defib.Zap();
             Network?.Send(DefibAction.Zap, 0f);
 
@@ -176,19 +182,40 @@ namespace Defibrillator.Client
                 {
                     Plugin.Log.LogError($"Could not use up the battery: {result.Error}");
                 }
-                else if (downed != null)
+                else
                 {
-                    Network.Revive(downed);
-                }
-                else if (living != null && Network != null)
-                {
-                    Network.Kill(living);
-                }
-                else if (living != null)
-                {
-                    LethalZap.Kill(living, player);
+                    _zapping = defib;
                 }
             }));
+        }
+
+        private static void Hit(Player player)
+        {
+            Transform camera = player.CameraPosition;
+            DefibSettings settings = DefibSettings.Current;
+
+            // Someone who can be saved comes before anyone standing next to them.
+            Player downed = Network?.FindDowned(camera.position, camera.forward, settings.ReviveRange);
+            if (downed != null)
+            {
+                Network.Revive(downed);
+                return;
+            }
+
+            Player living = LethalZap.FindTarget(player, camera.position, camera.forward, settings.KillRange);
+            if (living == null)
+            {
+                return;
+            }
+
+            if (Network != null)
+            {
+                Network.Kill(living);
+            }
+            else
+            {
+                LethalZap.Kill(living, player);
+            }
         }
 
         private static Item FindBattery(Player player)

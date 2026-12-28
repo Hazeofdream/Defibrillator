@@ -50,13 +50,13 @@ def main():
     rub, charged = load(os.path.join(folder, "rub.wav")), load(os.path.join(folder, "charged.wav"))
     # Three strokes, cut in the quiet between strokes: without the click before them and the silence after.
     save(os.path.join(folder, "rub_loop.wav"), loop(rub, 0.17, 0.78, 0.02, 0.02) * RUB_GAIN)
-    # Two beeps and a rising tone, then a steady hum from 0.55 s. The hum loops, and plays under the rest from the start.
+    # Two beeps and a rising tone, then a steady hum from 0.55 s. The hum is what loops.
     save(os.path.join(folder, "charged_loop.wav"), loop(charged, 0.694, 1.045, 0.15, 0.04))
-    # The rest fades out before the rising tone drops to the hum's pitch, which sounds like a restart. The hum's own tones
-    # are taken out of it, as two copies could cancel each other.
+    # The rest ends before the rising tone drops to the hum's pitch, which sounds like a restart. It fades while the hum
+    # fades in (ChargedFade in DefibSounds.cs), without the hum's own tones, as two copies could cancel each other.
     start = remove_tone(remove_tone(charged, 3750), 6250)[:round(0.54 * RATE)]
-    fade = round(0.29 * RATE)
-    start[-fade:] *= np.cos(np.linspace(0, np.pi / 2, fade)) ** 2
+    fade = round(0.08 * RATE)
+    start[-fade:] *= np.cos(np.linspace(0, np.pi / 2, fade))
     save(os.path.join(folder, "charged_start.wav"), start / max(1, abs(start).max()))
 
 
