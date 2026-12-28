@@ -20,7 +20,7 @@ namespace Defibrillator.Client
 
         private static readonly Dictionary<int, HeldDefib> Held = new();
 
-        // Your zap, once its battery is used up and until its paddles arrive.
+        // Your zap, once the item it needs is used up and until its paddles arrive.
         private static HeldDefib _zapping;
 
         internal static void Update()
@@ -124,9 +124,8 @@ namespace Defibrillator.Client
                 return;
             }
 
-            if (FindBattery(defib.Player) == null)
+            if (!TryFindConsumable(defib.Player, out _))
             {
-                NotificationManager.DisplayWarningNotification("The defibrillator needs a rechargeable battery");
                 return;
             }
 
@@ -156,10 +155,8 @@ namespace Defibrillator.Client
         private static void Zap(HeldDefib defib)
         {
             Player player = defib.Player;
-            Item battery = FindBattery(player);
-            if (battery == null)
+            if (!TryFindConsumable(player, out Item consumable))
             {
-                NotificationManager.DisplayWarningNotification("The defibrillator needs a rechargeable battery");
                 Discharge();
                 return;
             }
@@ -167,12 +164,18 @@ namespace Defibrillator.Client
             defib.Zap();
             Network?.Send(DefibAction.Zap, 0f);
 
-            // The effect waits for the battery, so a refused removal never gives a free one.
+            if (consumable == null)
+            {
+                _zapping = defib;
+                return;
+            }
+
+            // The effect waits for the item, so a refused removal never gives a free one.
             var controller = player.InventoryController;
-            var removal = ItemManipulator.Remove(battery, controller, true);
+            var removal = ItemManipulator.Remove(consumable, controller, true);
             if (removal.Failed)
             {
-                Plugin.Log.LogError($"Could not use up the battery: {removal.Error}");
+                Plugin.Log.LogError($"Could not use up {consumable.TemplateId}: {removal.Error}");
                 return;
             }
 
@@ -180,7 +183,7 @@ namespace Defibrillator.Client
             {
                 if (!result.Succeed)
                 {
-                    Plugin.Log.LogError($"Could not use up the battery: {result.Error}");
+                    Plugin.Log.LogError($"Could not use up {consumable.TemplateId}: {result.Error}");
                 }
                 else
                 {
@@ -218,10 +221,24 @@ namespace Defibrillator.Client
             }
         }
 
-        private static Item FindBattery(Player player)
+        /// <summary>Tells the player when it is missing. Finds null when a zap uses nothing up.</summary>
+        private static bool TryFindConsumable(Player player, out Item consumable)
         {
-            return player.InventoryController.Inventory.Equipment.GetAllItems()
-                .FirstOrDefault(item => item.TemplateId.ToString() == GameExtensions.BatteryTemplate);
+            consumable = null;
+            string id = DefibSettings.Current.ConsumedItemId;
+            if (!DefibSettings.Current.ConsumesItem)
+            {
+                return true;
+            }
+
+            consumable = player.InventoryController.Inventory.Equipment.GetAllItems()
+                .FirstOrDefault(item => item.TemplateId.ToString() == id);
+            if (consumable == null)
+            {
+                NotificationManager.DisplayWarningNotification($"The defibrillator needs one {new MongoID(id).LocalizedName()}");
+            }
+
+            return consumable != null;
         }
     }
 }

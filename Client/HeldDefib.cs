@@ -14,6 +14,9 @@ namespace Defibrillator.Client
     /// <summary>One defibrillator in a player's hands: what it is doing and how its paddles are held.</summary>
     internal sealed class HeldDefib
     {
+        // How long the paddles take to meet before they rub.
+        private const float MeetTime = 0.15f;
+
         private const float ZapTime = 0.55f;
 
         // The zap pulls back a little, reaches out and stays there. It arrives with the loudest part of the sound.
@@ -52,7 +55,7 @@ namespace Defibrillator.Client
         private BetterSource _chargedStart;
         private double _chargedStartEnd;
         private PaddlePose _pose = PaddlePose.Lowered;
-        private PaddlePose _zapFrom;
+        private PaddlePose _from;
         private PaddlePose _putAwayFrom;
         private float _putAwayTime;
 
@@ -87,9 +90,8 @@ namespace Defibrillator.Client
         {
             _chargeSeconds = seconds;
             _hasPlayedChargedStart = false;
+            _from = _pose;
             SetPhase(DefibPhase.Charging);
-            DefibSounds.Play(DefibSound.Rub, this);
-            _rubLoop = DefibSounds.Play(DefibSound.RubLoop, this);
         }
 
         public void Cancel()
@@ -100,7 +102,7 @@ namespace Defibrillator.Client
         public void Zap()
         {
             DefibSounds.Play(DefibSound.Fire, this);
-            _zapFrom = _pose;
+            _from = _pose;
             HasReached = false;
             SetPhase(DefibPhase.Zapping);
         }
@@ -115,6 +117,7 @@ namespace Defibrillator.Client
 
         public void Update(float dt)
         {
+            float lastPhaseTime = _phaseTime;
             _phaseTime += dt;
             switch (Phase)
             {
@@ -145,7 +148,12 @@ namespace Defibrillator.Client
             bool isRubbing = Phase is DefibPhase.Charging or DefibPhase.Charged;
             if (isRubbing)
             {
-                _rubTime = _phaseTime;
+                _rubTime = Mathf.Max(0f, _phaseTime - MeetTime);
+                if (lastPhaseTime < MeetTime && _phaseTime >= MeetTime)
+                {
+                    DefibSounds.Play(DefibSound.Rub, this);
+                    _rubLoop = DefibSounds.Play(DefibSound.RubLoop, this);
+                }
             }
 
             if (IsChargedStartPlaying)
@@ -163,23 +171,28 @@ namespace Defibrillator.Client
                 _hum.Position = Position;
             }
 
-            _rub = Mathf.MoveTowards(_rub, isRubbing ? 1f : 0f, 6f * dt);
+            _rub = isRubbing ? Mathf.SmoothStep(0f, 1f, _phaseTime / MeetTime) : Mathf.MoveTowards(_rub, 0f, 6f * dt);
             if (IsPutAway)
             {
                 PutAway(dt);
                 return;
             }
 
+            if (isRubbing)
+            {
+                _pose = PaddlePose.Lerp(_from, PaddlePose.Rub, _rub);
+                return;
+            }
+
             if (Phase == DefibPhase.Zapping && _phaseTime < ReachEnd)
             {
-                _pose = PaddlePose.Lerp(_zapFrom, PaddlePose.Zap,
+                _pose = PaddlePose.Lerp(_from, PaddlePose.Zap,
                     Mathf.SmoothStep(0f, 1f, (_phaseTime - PullBackTime) / (ReachTime - PullBackTime)));
                 _pose.Position += PullBack * Mathf.Sin(Mathf.Clamp01(_phaseTime / ReachTime) * Mathf.PI);
                 return;
             }
 
-            var (target, speed) = isRubbing ? (PaddlePose.Rub, 14f) : (PaddlePose.Ready, DeploySpeed);
-            _pose = PaddlePose.Lerp(_pose, target, 1f - Mathf.Exp(-speed * dt));
+            _pose = PaddlePose.Lerp(_pose, PaddlePose.Ready, 1f - Mathf.Exp(-DeploySpeed * dt));
         }
 
         /// <summary>The deploy in reverse. Dropping away at full speed left a ghost of the hands behind with FSR.</summary>
@@ -199,12 +212,10 @@ namespace Defibrillator.Client
         public PaddlePose GetPose(Paddle paddle)
         {
             PaddlePose pose = _pose;
+            float stroke = _rubTime / DefibSounds.RubLoopLength * 3f * Mathf.PI; // in time with the three strokes of the sound
             if (_rub > 0f)
             {
-                // The paddles slide against each other in time with the three strokes of the sound.
-                float angle = _rubTime / DefibSounds.RubLoopLength * 3f * Mathf.PI;
-                float slide = Mathf.Cos(angle) * 0.03f * _rub * (paddle.IsLeft ? -1f : 1f);
-                pose.Position += pose.Fingers * slide;
+                Rub(ref pose, stroke, paddle.IsLeft ? -0.85f : 1.15f);
             }
 
             if (Phase == DefibPhase.Charged)
@@ -213,7 +224,39 @@ namespace Defibrillator.Client
                 pose.Position += new Vector3(Mathf.PerlinNoise(time, 0f) - 0.5f, Mathf.PerlinNoise(0f, time) - 0.5f, 0f) * 0.003f;
             }
 
-            return paddle.IsLeft ? pose.Mirrored() : pose;
+            pose = paddle.IsLeft ? pose.Mirrored() : pose;
+            if (_rub > 0f)
+            {
+                Sway(ref pose, stroke);
+            }
+
+            return pose;
+        }
+
+        /// <summary>The paddles circle against each other, a little differently each round, while the wrists turn along.</summary>
+        private void Rub(ref PaddlePose pose, float stroke, float side)
+        {
+            float length = Mathf.Lerp(0.022f, 0.034f, Mathf.PerlinNoise(_rubTime * 1.7f, 0.3f));
+            float width = Mathf.Lerp(0.006f, 0.022f, Mathf.PerlinNoise(0.7f, _rubTime * 1.7f));
+            Vector3 across = Vector3.Cross(pose.Palm, pose.Fingers);
+            pose.Position += (pose.Fingers * (Mathf.Cos(stroke) * length) + across * (Mathf.Sin(stroke) * width)) * (side * _rub);
+            pose.Fingers = Quaternion.AngleAxis(Mathf.Sin(stroke - 0.5f) * 9f * side * _rub, pose.Palm) * pose.Fingers;
+        }
+
+        /// <summary>
+        /// Swings and rocks both hands as one, so the paddles stay together. The circles are hardly visible without it, as
+        /// the paddles are seen edge-on. The angles keep them from leaning to the right on screen.
+        /// </summary>
+        private void Sway(ref PaddlePose pose, float stroke)
+        {
+            Vector3 centre = new(0f, _pose.Position.y, _pose.Position.z);
+            Vector3 angles = new(Mathf.Sin(stroke + 1f) * 4f, Mathf.Sin(stroke) * 2f, Mathf.Sin(stroke + 0.4f) * 1.5f + 2f);
+            Vector3 shift = new(Mathf.Sin(stroke) * 0.013f + Mathf.Sin(stroke * 0.37f) * 0.005f, Mathf.Cos(stroke * 2f) * 0.004f,
+                Mathf.Sin(stroke) * 0.005f);
+            Quaternion tilt = Quaternion.Euler(angles * _rub);
+            pose.Position = centre + tilt * (pose.Position - centre) + shift * _rub;
+            pose.Fingers = tilt * pose.Fingers;
+            pose.Palm = tilt * pose.Palm;
         }
 
         private void SetPhase(DefibPhase phase)

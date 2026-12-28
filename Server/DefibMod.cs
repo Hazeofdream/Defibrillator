@@ -20,7 +20,7 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Defibrillator";
     public string Author { get; init; } = "Haze_of_dream";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.0.1");
+    public SemanticVersioning.Version Version { get; init; } = new("1.0.2");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~5.0.0");
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
@@ -44,7 +44,7 @@ public class DefibMod(
     ISptLogger<DefibMod> logger) : IOnLoad
 {
     // The client uses the same id.
-    private static readonly MongoId Defibrillator = new("676e0c51d4f1a27b3c9e8d01");
+    public static readonly MongoId Defibrillator = new("676e0c51d4f1a27b3c9e8d01");
     private static readonly MongoId TraderOffer = new("676e0c51d4f1a27b3c9e8d02");
 
     private static readonly MongoId Rangefinder = new("61605e13ffa6e502ac5e7eef");
@@ -115,8 +115,7 @@ public class DefibMod(
                     Name = "Defibrillator",
                     ShortName = "Defibrillator",
                     Description = "A pair of defibrillator paddles that get a downed teammate back on their feet. " +
-                                  "Hold fire to charge the paddles and let go to zap. Anyone still on their feet will not be for long. " +
-                                  "Every zap uses up a rechargeable battery from your gear."
+                                  "Hold fire to charge the paddles and let go to zap. Anyone still on their feet will not be for long."
                 }
             },
             HandbookParentId = SpecialEquipmentHandbook,
@@ -161,6 +160,48 @@ public class DefibMod(
         });
         assort.BarterScheme[TraderOffer] = [[new BarterScheme { Count = Math.Max(1, config.PriceRoubles), Template = Roubles }]];
         assort.LoyalLevelItems[TraderOffer] = Math.Clamp(config.TraderLoyaltyLevel, 1, 4);
+    }
+}
+
+/// <summary>Checks and describes the item a zap uses up. Runs once every mod has added its items, as it may be one of those.</summary>
+[Injectable(TypePriority = OnLoadOrder.PostLoad)]
+public class ConsumedItem(
+    TemplateTable templates,
+    LocaleTable locales,
+    DefibConfigStore store,
+    ISptLogger<ConsumedItem> logger) : IOnLoad
+{
+    public Task OnLoadAsync(CancellationToken cancellationToken)
+    {
+        if (!store.Config.ConsumesItem)
+        {
+            return Task.CompletedTask;
+        }
+
+        var id = store.Config.ConsumedItemId;
+        if (!MongoId.IsValidMongoId(id) || !templates.Items.TryGetValue(new MongoId(id), out var item) ||
+            item.Properties?.StackMaxSize > 1)
+        {
+            logger.Warning($"[Defibrillator] ConsumedItemId {id} is unknown or stacks, using the rechargeable battery instead");
+            id = new DefibConfig().ConsumedItemId;
+            store.Config = store.Config with { ConsumedItemId = id };
+        }
+
+        foreach (var locale in locales.Global.Values)
+        {
+            locale.AddTransformer(texts =>
+            {
+                var key = $"{DefibMod.Defibrillator} Description";
+                if (texts != null && texts.TryGetValue(key, out var description) && texts.TryGetValue($"{id} Name", out var name))
+                {
+                    texts[key] = $"{description} Every zap uses up one {name} from your gear.";
+                }
+
+                return texts;
+            });
+        }
+
+        return Task.CompletedTask;
     }
 }
 
